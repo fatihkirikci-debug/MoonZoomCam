@@ -1,0 +1,15 @@
+name: MoonZoomCam
+options:
+  bundleIdPrefix: com.mooncam
+targets:
+  MoonZoomCam:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources: [Sources]
+    info:
+      path: Info.plist
+      properties:
+        NSCameraUsageDescription: "Ay ve uzak nesneleri çekmek için kamera erişimi gereklidir."
+        NSPhotoLibraryAddUsageDescription: "Çekilen fotoğrafları galeriye kaydetmek için izin gereklidir."
+        UILaunchScreen: {}
