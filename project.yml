@@ -12,4 +12,5 @@ targets:
       properties:
         NSCameraUsageDescription: "Ay ve uzak nesneleri çekmek için kamera erişimi gereklidir."
         NSPhotoLibraryAddUsageDescription: "Çekilen fotoğrafları galeriye kaydetmek için izin gereklidir."
+        NSPhotoLibraryUsageDescription: "Fotoğrafları galeriye kaydetmek için izin gereklidir."
         UILaunchScreen: {}
