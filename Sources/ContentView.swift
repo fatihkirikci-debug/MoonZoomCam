@@ -338,21 +338,34 @@ class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate {
     }
     
     private func finishProcessing(finalImage: UIImage?) {
-        if let image = finalImage {
-            PHPhotoLibrary.requestAuthorization { status in
-                if status == .authorized || status == .limited {
-                    UIImageWriteToSavedPhotosAlbum(image, nil, nil, nil)
+        guard let image = finalImage else {
+            DispatchQueue.main.async { self.isProcessing = false }
+            return
+        }
+        
+        PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
+            if status == .authorized || status == .limited {
+                PHPhotoLibrary.shared().performChanges({
+                    PHAssetChangeRequest.creationRequestForAsset(from: image)
+                }) { success, error in
+                    DispatchQueue.main.async {
+                        self.isProcessing = false
+                        if success {
+                            self.photoSaved = true
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+                                self.photoSaved = false
+                            }
+                        }
+                    }
+                }
+            } else {
+                DispatchQueue.main.async {
+                    self.isProcessing = false
                 }
             }
         }
-        DispatchQueue.main.async {
-            self.isProcessing = false
-            self.photoSaved = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
-                self.photoSaved = false
-            }
-        }
     }
+
     
     private func fixOrientation(img: UIImage) -> UIImage {
         if img.imageOrientation == .up { return img }
