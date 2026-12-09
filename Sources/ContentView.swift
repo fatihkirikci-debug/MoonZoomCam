@@ -7,15 +7,28 @@ import CoreImage.CIFilterBuiltins
 
 struct ContentView: View {
     @StateObject private var camera = CameraModel()
+    @State private var lastZoomScale: CGFloat = 1.0
     
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
             
-            // Donanım sınırını aşan 120x-150x arası için ekstra önizleme ölçeklemesi
+            // Donanım sınırını aşan 120x-150x arası için ekstra önizleme ölçeklemesi + İki Parmakla Zoom
             CameraPreview(session: camera.session)
                 .scaleEffect(camera.extraPreviewScale)
                 .ignoresSafeArea()
+                .gesture(
+                    MagnificationGesture()
+                        .onChanged { val in
+                            let delta = val / lastZoomScale
+                            lastZoomScale = val
+                            let newZoom = camera.currentZoom * Double(delta)
+                            camera.setZoom(newZoom)
+                        }
+                        .onEnded { _ in
+                            lastZoomScale = 1.0
+                        }
+                )
             
             // Hedefleme Nişangahı (30x üzeri zoomda belirginleşir)
             if camera.currentZoom >= 30.0 {
@@ -87,9 +100,9 @@ struct ContentView: View {
                 
                 Spacer()
                 
-                // Hızlı Zoom Butonları (0.5x - 150x)
+                // Hızlı Zoom Butonları
                 HStack(spacing: 8) {
-                    ForEach([0.5, 1.0, 3.0, 30.0, 100.0, 150.0], id: \.self) { level in
+                    ForEach(camera.isMoonMode ? [3.0, 15.0, 30.0, 60.0, 100.0, 150.0] : [0.5, 1.0, 3.0, 30.0, 100.0, 150.0], id: \.self) { level in
                         Button(level == 0.5 ? "0.5x" : "\(Int(level))x") {
                             camera.setZoom(level)
                         }
@@ -101,11 +114,11 @@ struct ContentView: View {
                     }
                 }
                 
-                // Hassas Zoom Kaydırıcısı (0.5x - 150x)
+                // Hassas Zoom Kaydırıcısı
                 Slider(value: Binding(
                     get: { camera.currentZoom },
                     set: { camera.setZoom($0) }
-                ), in: 0.5...150.0)
+                ), in: (camera.isMoonMode ? 3.0 : 0.5)...150.0)
                 .accentColor(.yellow)
                 .padding(.horizontal, 30)
                 
@@ -161,6 +174,7 @@ struct ContentView: View {
         }
     }
 }
+
 class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate {
     @Published var session = AVCaptureSession()
     @Published var currentZoom: Double = 1.0
@@ -185,48 +199,72 @@ class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate {
     func checkPermissions() {
         switch AVCaptureDevice.authorizationStatus(for: .video) {
         case .authorized:
-            setupCamera()
+            setupCamera(useTelephotoOnly: false)
         case .notDetermined:
             AVCaptureDevice.requestAccess(for: .video) { granted in
-                if granted { DispatchQueue.main.async { self.setupCamera() } }
+                if granted { DispatchQueue.main.async { self.setupCamera(useTelephotoOnly: false) } }
             }
         default: break
         }
     }
     
-    func setupCamera() {
+    func setupCamera(useTelephotoOnly: Bool) {
         session.beginConfiguration()
         session.sessionPreset = .photo
         
-        if let triple = AVCaptureDevice.default(.builtInTripleCamera, for: .video, position: .back) {
-            device = triple
-        } else if let telephoto = AVCaptureDevice.default(.builtInTelephotoCamera, for: .video, position: .back) {
-            device = telephoto
-        } else {
-            device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
+        // Mevcut girişleri temizle
+        for input in session.inputs {
+            session.removeInput(input)
         }
         
-        guard let device = device, let input = try? AVCaptureDeviceInput(device: device) else { return }
+        if useTelephotoOnly {
+            // Ay Modu için fiziksel 3x Telefoto lensi (manuel odak ve ISO destekler)
+            device = AVCaptureDevice.default(.builtInTelephotoCamera, for: .video, position: .back)
+                ?? AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
+        } else {
+            // Normal Mod için 0.5x - 150x arası geçiş sağlayan Triple Camera
+            device = AVCaptureDevice.default(.builtInTripleCamera, for: .video, position: .back)
+                ?? AVCaptureDevice.default(.builtInTelephotoCamera, for: .video, position: .back)
+                ?? AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
+        }
+        
+        guard let device = device, let input = try? AVCaptureDeviceInput(device: device) else {
+            session.commitConfiguration()
+            return
+        }
         
         if session.canAddInput(input) { session.addInput(input) }
-        if session.canAddOutput(output) {
+        if session.outputs.isEmpty && session.canAddOutput(output) {
             output.isHighResolutionCaptureEnabled = true
             session.addOutput(output)
         }
         
         session.commitConfiguration()
-        setZoom(1.0)
         
-        DispatchQueue.global(qos: .userInitiated).async {
-            self.session.startRunning()
+        if !session.isRunning {
+            DispatchQueue.global(qos: .userInitiated).async {
+                self.session.startRunning()
+            }
+        }
+        
+        if useTelephotoOnly {
+            applyMoonExposureAndFocus()
+            let targetZ = max(3.0, currentZoom)
+            setZoom(targetZ)
+        } else {
+            setZoom(min(currentZoom, 150.0))
         }
     }
     
     func setZoom(_ level: Double) {
         guard let device = device else { return }
+        let minAllowed = isMoonMode ? 3.0 : 0.5
+        let clampedLevel = min(max(level, minAllowed), 150.0)
+        
         do {
             try device.lockForConfiguration()
-            let desiredFactor = max(1.0, CGFloat(level * 2.0))
+            // Ay Modunda doğrudan 3x lens olduğu için 3'e bölüyoruz; TripleCamera'da 2 ile çarpıyoruz
+            let desiredFactor = isMoonMode ? max(1.0, CGFloat(clampedLevel / 3.0)) : max(1.0, CGFloat(clampedLevel * 2.0))
             let maxHardwareFactor = device.activeFormat.videoMaxZoomFactor
             
             let appliedHardwareFactor = min(desiredFactor, maxHardwareFactor)
@@ -236,27 +274,29 @@ class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate {
             let digitalExtra = desiredFactor > maxHardwareFactor ? (desiredFactor / maxHardwareFactor) : 1.0
             
             DispatchQueue.main.async {
-                self.currentZoom = level
+                self.currentZoom = clampedLevel
                 self.extraPreviewScale = digitalExtra
             }
         } catch { print(error) }
     }
     
     func toggleMoonMode() {
-        guard let device = device else { return }
         isMoonMode.toggle()
+        // Ay Modu açıldığında fiziksel 3x telefoto lense geç, kapatıldığında üçlü kameraya dön
+        setupCamera(useTelephotoOnly: isMoonMode)
+    }
+    
+    private func applyMoonExposureAndFocus() {
+        guard let device = device else { return }
         do {
             try device.lockForConfiguration()
-            if isMoonMode {
-                let minISO = device.activeFormat.minISO
-                let fastShutter = CMTimeMake(value: 1, timescale: Int32(shutterSpeed))
+            let minISO = device.activeFormat.minISO
+            let fastShutter = CMTimeMake(value: 1, timescale: Int32(shutterSpeed))
+            if device.isExposureModeSupported(.custom) {
                 device.setExposureModeCustom(duration: fastShutter, iso: minISO, completionHandler: nil)
-                if device.isFocusModeSupported(.locked) {
-                    device.setFocusModeLocked(lensPosition: 1.0, completionHandler: nil)
-                }
-            } else {
-                device.exposureMode = .continuousAutoExposure
-                device.focusMode = .continuousAutoFocus
+            }
+            if device.isFocusModeSupported(.locked) {
+                device.setFocusModeLocked(lensPosition: 1.0, completionHandler: nil)
             }
             device.unlockForConfiguration()
         } catch { print(error) }
@@ -264,14 +304,8 @@ class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate {
     
     func updateShutterSpeed(_ speed: Double) {
         shutterSpeed = speed
-        guard isMoonMode, let device = device else { return }
-        do {
-            try device.lockForConfiguration()
-            let minISO = device.activeFormat.minISO
-            let customShutter = CMTimeMake(value: 1, timescale: Int32(speed))
-            device.setExposureModeCustom(duration: customShutter, iso: minISO, completionHandler: nil)
-            device.unlockForConfiguration()
-        } catch { print(error) }
+        guard isMoonMode else { return }
+        applyMoonExposureAndFocus()
     }
     
     func triggerCapture() {
@@ -291,6 +325,7 @@ class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate {
         settings.isHighResolutionPhotoEnabled = true
         output.capturePhoto(with: settings, delegate: self)
     }
+
     func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
         if let data = photo.fileDataRepresentation(), let image = UIImage(data: data) {
             capturedImages.append(fixOrientation(img: image))
@@ -439,3 +474,4 @@ struct CameraPreview: UIViewRepresentable {
     }
     func updateUIView(_ uiView: UIView, context: Context) {}
 }
+
