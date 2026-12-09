@@ -133,8 +133,8 @@ struct ContentView: View {
                 Spacer()
                 
                 HStack(spacing: 8) {
-                    let zoomOptions = camera.isMoonMode ? [3.0, 15.0, 30.0, 60.0, 100.0, 150.0] : [0.5, 1.0, 3.0, 30.0, 100.0, 150.0]
-                    ForEach(zoomOptions, id: \.self) { level in
+                    ForEach(camera.isMoonMode ? [3.0, 15.0, 30.0, 60.0, 100.0, 150.0] : [0.5, 1.0, 3.0, 30.0, 100.0, 150.0], id: \.self) { level in
+
                         Button(level == 0.5 ? "0.5x" : "\(Int(level))x") { camera.setZoom(level) }
                             .font(.caption.bold()).frame(width: 46, height: 46)
                             .background(abs(camera.currentZoom - level) < 0.3 ? themeColor : Color.black.opacity(0.6))
