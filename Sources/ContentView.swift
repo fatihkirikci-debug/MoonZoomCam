@@ -12,20 +12,22 @@ struct ContentView: View {
         ZStack {
             Color.black.ignoresSafeArea()
             
+            // Donanım sınırını aşan 120x-150x arası için ekstra önizleme ölçeklemesi
             CameraPreview(session: camera.session)
+                .scaleEffect(camera.extraPreviewScale)
                 .ignoresSafeArea()
             
-            // Hedefleme Nişangahı (15x üzeri zoomda belirginleşir)
-            if camera.currentZoom >= 15.0 {
+            // Hedefleme Nişangahı (30x üzeri zoomda belirginleşir)
+            if camera.currentZoom >= 30.0 {
                 ZStack {
                     Circle()
-                        .stroke(Color.yellow.opacity(0.4), lineWidth: 1)
+                        .stroke(Color.yellow.opacity(0.45), lineWidth: 1)
                         .frame(width: 180, height: 180)
                     Rectangle()
-                        .fill(Color.yellow.opacity(0.5))
+                        .fill(Color.yellow.opacity(0.55))
                         .frame(width: 20, height: 1)
                     Rectangle()
-                        .fill(Color.yellow.opacity(0.5))
+                        .fill(Color.yellow.opacity(0.55))
                         .frame(width: 1, height: 20)
                 }
                 .allowsHitTesting(false)
@@ -49,12 +51,18 @@ struct ContentView: View {
                         .font(.headline)
                     }
                     Spacer()
-                    Text(String(format: "%.1fx", camera.currentZoom))
-                        .font(.title2.bold())
-                        .foregroundColor(.yellow)
-                        .padding(10)
-                        .background(Color.black.opacity(0.6))
-                        .cornerRadius(12)
+                    
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Text(String(format: "%.1fx", camera.currentZoom))
+                            .font(.title2.bold())
+                            .foregroundColor(.yellow)
+                        Text(camera.isMultiFrameActive ? "8x Stacking" : "Tek Kare")
+                            .font(.caption2.bold())
+                            .foregroundColor(camera.isMultiFrameActive ? .green : .white.opacity(0.7))
+                    }
+                    .padding(10)
+                    .background(Color.black.opacity(0.6))
+                    .cornerRadius(12)
                 }
                 .padding()
                 
@@ -79,31 +87,32 @@ struct ContentView: View {
                 
                 Spacer()
                 
-                // Hızlı Zoom Butonları
-                HStack(spacing: 15) {
-                    ForEach([3.0, 15.0, 50.0, 100.0], id: \.self) { level in
-                        Button("\(Int(level))x") {
+                // Hızlı Zoom Butonları (0.5x - 150x)
+                HStack(spacing: 8) {
+                    ForEach([0.5, 1.0, 3.0, 30.0, 100.0, 150.0], id: \.self) { level in
+                        Button(level == 0.5 ? "0.5x" : "\(Int(level))x") {
                             camera.setZoom(level)
                         }
-                        .padding(10)
-                        .background(Int(camera.currentZoom) == Int(level) ? Color.yellow : Color.black.opacity(0.6))
-                        .foregroundColor(Int(camera.currentZoom) == Int(level) ? .black : .white)
+                        .font(.caption.bold())
+                        .frame(width: 46, height: 46)
+                        .background(abs(camera.currentZoom - level) < 0.3 ? Color.yellow : Color.black.opacity(0.6))
+                        .foregroundColor(abs(camera.currentZoom - level) < 0.3 ? .black : .white)
                         .clipShape(Circle())
                     }
                 }
                 
-                // Hassas Zoom Kaydırıcısı (3x - 100x)
+                // Hassas Zoom Kaydırıcısı (0.5x - 150x)
                 Slider(value: Binding(
                     get: { camera.currentZoom },
                     set: { camera.setZoom($0) }
-                ), in: 3.0...100.0)
+                ), in: 0.5...150.0)
                 .accentColor(.yellow)
                 .padding(.horizontal, 30)
                 
                 // Deklanşör Butonu
                 Button(action: {
                     if !camera.isProcessing {
-                        camera.captureBurstAndStack()
+                        camera.triggerCapture()
                     }
                 }) {
                     ZStack {
@@ -111,7 +120,7 @@ struct ContentView: View {
                             .fill(camera.isProcessing ? Color.gray : Color.white)
                             .frame(width: 70, height: 70)
                         Circle()
-                            .stroke(Color.white, lineWidth: 3)
+                            .stroke(camera.isMultiFrameActive ? Color.yellow : Color.white, lineWidth: 3)
                             .frame(width: 82, height: 82)
                         if camera.isProcessing {
                             ProgressView()
@@ -138,7 +147,7 @@ struct ContentView: View {
                 .background(Color.black.opacity(0.85))
                 .cornerRadius(16)
             } else if camera.photoSaved {
-                Text("8 Kare Birleştirildi ve Kaydedildi!")
+                Text(camera.savedMessage)
                     .font(.headline)
                     .padding()
                     .background(Color.green.opacity(0.9))
@@ -154,18 +163,24 @@ struct ContentView: View {
 }
 class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate {
     @Published var session = AVCaptureSession()
-    @Published var currentZoom: Double = 3.0
+    @Published var currentZoom: Double = 1.0
+    @Published var extraPreviewScale: CGFloat = 1.0
     @Published var isMoonMode: Bool = false
     @Published var shutterSpeed: Double = 500.0
     @Published var isProcessing: Bool = false
     @Published var statusMessage: String = ""
     @Published var photoSaved: Bool = false
+    @Published var savedMessage: String = "Kaydedildi!"
     
     private var output = AVCapturePhotoOutput()
     private var device: AVCaptureDevice?
     private var capturedImages: [UIImage] = []
-    private let targetBurstCount = 8
+    private var targetBurstCount = 1
     private var currentCaptureCount = 0
+    
+    var isMultiFrameActive: Bool {
+        return currentZoom >= 30.0 || isMoonMode
+    }
     
     func checkPermissions() {
         switch AVCaptureDevice.authorizationStatus(for: .video) {
@@ -183,7 +198,9 @@ class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate {
         session.beginConfiguration()
         session.sessionPreset = .photo
         
-        if let telephoto = AVCaptureDevice.default(.builtInTelephotoCamera, for: .video, position: .back) {
+        if let triple = AVCaptureDevice.default(.builtInTripleCamera, for: .video, position: .back) {
+            device = triple
+        } else if let telephoto = AVCaptureDevice.default(.builtInTelephotoCamera, for: .video, position: .back) {
             device = telephoto
         } else {
             device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
@@ -198,6 +215,8 @@ class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate {
         }
         
         session.commitConfiguration()
+        setZoom(1.0)
+        
         DispatchQueue.global(qos: .userInitiated).async {
             self.session.startRunning()
         }
@@ -207,11 +226,18 @@ class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate {
         guard let device = device else { return }
         do {
             try device.lockForConfiguration()
-            let factor = max(1.0, CGFloat(level / 3.0))
-            device.videoZoomFactor = min(factor, device.activeFormat.videoMaxZoomFactor)
+            let desiredFactor = max(1.0, CGFloat(level * 2.0))
+            let maxHardwareFactor = device.activeFormat.videoMaxZoomFactor
+            
+            let appliedHardwareFactor = min(desiredFactor, maxHardwareFactor)
+            device.videoZoomFactor = appliedHardwareFactor
             device.unlockForConfiguration()
+            
+            let digitalExtra = desiredFactor > maxHardwareFactor ? (desiredFactor / maxHardwareFactor) : 1.0
+            
             DispatchQueue.main.async {
                 self.currentZoom = level
+                self.extraPreviewScale = digitalExtra
             }
         } catch { print(error) }
     }
@@ -248,11 +274,15 @@ class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate {
         } catch { print(error) }
     }
     
-    func captureBurstAndStack() {
+    func triggerCapture() {
         capturedImages.removeAll()
         currentCaptureCount = 0
-        isProcessing = true
-        statusMessage = "Kare 1 / \(targetBurstCount) çekiliyor..."
+        targetBurstCount = isMultiFrameActive ? 8 : 1
+        
+        if targetBurstCount > 1 {
+            isProcessing = true
+            statusMessage = "Kare 1 / \(targetBurstCount) çekiliyor..."
+        }
         captureNextFrame()
     }
     
@@ -261,7 +291,6 @@ class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate {
         settings.isHighResolutionPhotoEnabled = true
         output.capturePhoto(with: settings, delegate: self)
     }
-    
     func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
         if let data = photo.fileDataRepresentation(), let image = UIImage(data: data) {
             capturedImages.append(fixOrientation(img: image))
@@ -276,11 +305,17 @@ class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate {
                 self.captureNextFrame()
             }
         } else {
-            DispatchQueue.main.async {
-                self.statusMessage = "Kareler hizalanıp netleştiriliyor..."
-            }
-            DispatchQueue.global(qos: .userInitiated).async {
-                self.processAndStackImages()
+            if targetBurstCount == 1 {
+                savedMessage = "Fotoğraf Kaydedildi!"
+                finishProcessing(finalImage: capturedImages.first)
+            } else {
+                savedMessage = "8 Kare Birleştirildi ve Kaydedildi!"
+                DispatchQueue.main.async {
+                    self.statusMessage = "Kareler hizalanıp netleştiriliyor..."
+                }
+                DispatchQueue.global(qos: .userInitiated).async {
+                    self.processAndStackImages()
+                }
             }
         }
     }
@@ -321,15 +356,31 @@ class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate {
             }
         }
         
+        var processedCI = accumulator
+        let fullExtent = CGRect(x: 0, y: 0, width: baseCG.width, height: baseCG.height)
+        
+        if extraPreviewScale > 1.01 {
+            let cropWidth = fullExtent.width / extraPreviewScale
+            let cropHeight = fullExtent.height / extraPreviewScale
+            let cropX = (fullExtent.width - cropWidth) / 2.0
+            let cropY = (fullExtent.height - cropHeight) / 2.0
+            let cropRect = CGRect(x: cropX, y: cropY, width: cropWidth, height: cropHeight)
+            
+            processedCI = processedCI.cropped(to: cropRect)
+                .transformed(by: CGAffineTransform(translationX: -cropX, y: -cropY))
+        }
+        
         let sharpen = CIFilter.unsharpMask()
-        sharpen.inputImage = accumulator
+        sharpen.inputImage = processedCI
         sharpen.radius = 2.5
-        sharpen.intensity = 0.85
+        sharpen.intensity = 0.90
         
-        let finalCI = sharpen.outputImage ?? accumulator
-        let extent = CGRect(x: 0, y: 0, width: baseCG.width, height: baseCG.height)
+        let finalCI = sharpen.outputImage ?? processedCI
+        let finalExtent = extraPreviewScale > 1.01
+            ? CGRect(x: 0, y: 0, width: fullExtent.width / extraPreviewScale, height: fullExtent.height / extraPreviewScale)
+            : fullExtent
         
-        if let finalCG = context.createCGImage(finalCI, from: extent) {
+        if let finalCG = context.createCGImage(finalCI, from: finalExtent) {
             let resultUIImage = UIImage(cgImage: finalCG)
             finishProcessing(finalImage: resultUIImage)
         } else {
@@ -365,7 +416,6 @@ class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate {
             }
         }
     }
-
     
     private func fixOrientation(img: UIImage) -> UIImage {
         if img.imageOrientation == .up { return img }
