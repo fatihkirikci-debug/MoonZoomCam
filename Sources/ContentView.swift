@@ -10,37 +10,51 @@ struct ContentView: View {
     @State private var lastZoomScale: CGFloat = 1.0
     @State private var showLastPhotoSheet: Bool = false
     
+    // Kırmızı Gece Modu aktifse tüm vurgular kırmızı, değilse sarı olur
+    private var themeColor: Color {
+        camera.isRedNightMode ? .red : .yellow
+    }
+    
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
             
-            CameraPreview(session: camera.session)
-                .scaleEffect(camera.extraPreviewScale)
-                .ignoresSafeArea()
-                .gesture(
-                    MagnificationGesture()
-                        .onChanged { val in
-                            let delta = val / lastZoomScale
-                            lastZoomScale = val
-                            let newZoom = camera.currentZoom * Double(delta)
-                            camera.setZoom(newZoom)
-                        }
-                        .onEnded { _ in
-                            lastZoomScale = 1.0
-                        }
-                )
+            // Canlı Kamera Önizlemesi veya Dondurulmuş Kare
+            if let frozen = camera.frozenImage {
+                Image(uiImage: frozen)
+                    .resizable()
+                    .scaledToFill()
+                    .scaleEffect(camera.extraPreviewScale)
+                    .ignoresSafeArea()
+            } else {
+                CameraPreview(session: camera.session)
+                    .scaleEffect(camera.extraPreviewScale)
+                    .ignoresSafeArea()
+                    .gesture(
+                        MagnificationGesture()
+                            .onChanged { val in
+                                let delta = val / lastZoomScale
+                                lastZoomScale = val
+                                let newZoom = camera.currentZoom * Double(delta)
+                                camera.setZoom(newZoom)
+                            }
+                            .onEnded { _ in
+                                lastZoomScale = 1.0
+                            }
+                    )
+            }
             
             // Hedefleme Nişangahı (30x üzeri zoomda belirginleşir)
             if camera.currentZoom >= 30.0 {
                 ZStack {
                     Circle()
-                        .stroke(Color.yellow.opacity(0.45), lineWidth: 1)
+                        .stroke(themeColor.opacity(0.45), lineWidth: 1)
                         .frame(width: 180, height: 180)
                     Rectangle()
-                        .fill(Color.yellow.opacity(0.55))
+                        .fill(themeColor.opacity(0.55))
                         .frame(width: 20, height: 1)
                     Rectangle()
-                        .fill(Color.yellow.opacity(0.55))
+                        .fill(themeColor.opacity(0.55))
                         .frame(width: 1, height: 20)
                 }
                 .allowsHitTesting(false)
@@ -50,55 +64,50 @@ struct ContentView: View {
             if camera.countdownRemaining > 0 {
                 Text("\(camera.countdownRemaining)")
                     .font(.system(size: 90, weight: .bold))
-                    .foregroundColor(.yellow)
+                    .foregroundColor(themeColor)
                     .shadow(color: .black, radius: 10)
             }
             
-            VStack {
-                // Üst Kontrol Çubuğu
-                HStack(spacing: 8) {
+            VStack(spacing: 8) {
+                // 1. Üst Kontrol Satırı: Ay Modu, S/B, Kırmızı Gece Modu, Zoom Bilgisi
+                HStack(spacing: 6) {
                     Button(action: {
                         camera.toggleMoonMode()
                     }) {
                         HStack(spacing: 4) {
                             Image(systemName: camera.isMoonMode ? "moon.fill" : "moon")
-                            Text(camera.isMoonMode ? "Ay: AÇIK" : "Ay: KAPALI")
+                            Text(camera.isMoonMode ? "Ay: AÇIK" : "Ay")
                         }
-                        .padding(.horizontal, 12)
+                        .padding(.horizontal, 10)
                         .padding(.vertical, 8)
-                        .background(camera.isMoonMode ? Color.yellow : Color.black.opacity(0.6))
-                        .foregroundColor(camera.isMoonMode ? .black : .white)
+                        .background(camera.isMoonMode ? themeColor : Color.black.opacity(0.6))
+                        .foregroundColor(camera.isMoonMode ? .black : themeColor)
                         .cornerRadius(20)
-                        .font(.subheadline.bold())
+                        .font(.caption.bold())
                     }
                     
-                    // Astro Siyah-Beyaz Butonu
                     Button(action: {
                         camera.isMonochrome.toggle()
                     }) {
                         Text("S/B")
-                            .font(.subheadline.bold())
-                            .padding(.horizontal, 12)
+                            .font(.caption.bold())
+                            .padding(.horizontal, 10)
                             .padding(.vertical, 8)
-                            .background(camera.isMonochrome ? Color.white : Color.black.opacity(0.6))
-                            .foregroundColor(camera.isMonochrome ? .black : .white)
+                            .background(camera.isMonochrome ? themeColor : Color.black.opacity(0.6))
+                            .foregroundColor(camera.isMonochrome ? .black : themeColor)
                             .cornerRadius(20)
                     }
                     
-                    // Zamanlayıcı Butonu (0s -> 3s -> 5s)
+                    // Kırmızı Gece Görüşü Butonu
                     Button(action: {
-                        camera.cycleTimer()
+                        camera.isRedNightMode.toggle()
                     }) {
-                        HStack(spacing: 3) {
-                            Image(systemName: "timer")
-                            Text(camera.timerSeconds == 0 ? "Kapalı" : "\(camera.timerSeconds)s")
-                        }
-                        .font(.subheadline.bold())
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 8)
-                        .background(camera.timerSeconds > 0 ? Color.yellow : Color.black.opacity(0.6))
-                        .foregroundColor(camera.timerSeconds > 0 ? .black : .white)
-                        .cornerRadius(20)
+                        Image(systemName: "eye.fill")
+                            .font(.caption.bold())
+                            .padding(8)
+                            .background(camera.isRedNightMode ? Color.red : Color.black.opacity(0.6))
+                            .foregroundColor(camera.isRedNightMode ? .black : .red)
+                            .clipShape(Circle())
                     }
                     
                     Spacer()
@@ -106,10 +115,10 @@ struct ContentView: View {
                     VStack(alignment: .trailing, spacing: 2) {
                         Text(String(format: "%.1fx", camera.currentZoom))
                             .font(.headline.bold())
-                            .foregroundColor(.yellow)
-                        Text(camera.isMultiFrameActive ? "8x Stack" : "Tek")
+                            .foregroundColor(themeColor)
+                        Text(camera.isMultiFrameActive ? "\(camera.stackFrameCount)x Stack" : "Tek")
                             .font(.caption2.bold())
-                            .foregroundColor(camera.isMultiFrameActive ? .green : .white.opacity(0.7))
+                            .foregroundColor(camera.isMultiFrameActive ? (camera.isRedNightMode ? .red : .green) : themeColor.opacity(0.7))
                     }
                     .padding(8)
                     .background(Color.black.opacity(0.6))
@@ -117,23 +126,90 @@ struct ContentView: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.top, 8)
-                // Ay Modu Açıkken İnce Işık (Enstantane) Ayarı
+                
+                // 2. Üst Kontrol Satırı: Zamanlayıcı, 8x/16x Seçimi ve Ekran Dondurma
+                HStack(spacing: 8) {
+                    Button(action: {
+                        camera.cycleTimer()
+                    }) {
+                        HStack(spacing: 3) {
+                            Image(systemName: "timer")
+                            Text(camera.timerSeconds == 0 ? "0s" : "\(camera.timerSeconds)s")
+                        }
+                        .font(.caption.bold())
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(camera.timerSeconds > 0 ? themeColor : Color.black.opacity(0.6))
+                        .foregroundColor(camera.timerSeconds > 0 ? .black : themeColor)
+                        .cornerRadius(16)
+                    }
+                    
+                    // 8x / 16x Kare Birleştirme Seçici
+                    Button(action: {
+                        camera.toggleStackCount()
+                    }) {
+                        HStack(spacing: 3) {
+                            Image(systemName: "square.stack.3d.up.fill")
+                            Text("\(camera.stackFrameCount) Kare")
+                        }
+                        .font(.caption.bold())
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(camera.stackFrameCount == 16 ? themeColor : Color.black.opacity(0.6))
+                        .foregroundColor(camera.stackFrameCount == 16 ? .black : themeColor)
+                        .cornerRadius(16)
+                    }
+                    
+                    // Ekran Dondurma (Freeze Frame) Butonu
+                    Button(action: {
+                        camera.toggleFreeze()
+                    }) {
+                        HStack(spacing: 3) {
+                            Image(systemName: camera.frozenImage != nil ? "play.fill" : "snowflake")
+                            Text(camera.frozenImage != nil ? "Devam Et" : "Dondur")
+                        }
+                        .font(.caption.bold())
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(camera.frozenImage != nil ? themeColor : Color.black.opacity(0.6))
+                        .foregroundColor(camera.frozenImage != nil ? .black : themeColor)
+                        .cornerRadius(16)
+                    }
+                    
+                    Spacer()
+                }
+                .padding(.horizontal, 12)
+                // Ay Modu Açıkken Enstantane ve Manuel Odak Kaydırıcıları
                 if camera.isMoonMode {
-                    VStack(spacing: 4) {
-                        Text("Ay Parlaklık Ayarı (Enstantane: 1/\(Int(camera.shutterSpeed))s)")
-                            .font(.caption)
-                            .foregroundColor(.yellow)
-                        Slider(value: Binding(
-                            get: { camera.shutterSpeed },
-                            set: { camera.updateShutterSpeed($0) }
-                        ), in: 100...2000, step: 50)
-                        .accentColor(.yellow)
-                        .padding(.horizontal, 40)
+                    VStack(spacing: 6) {
+                        VStack(spacing: 2) {
+                            Text("Parlaklık (Enstantane: 1/\(Int(camera.shutterSpeed))s)")
+                                .font(.caption2)
+                                .foregroundColor(themeColor)
+                            Slider(value: Binding(
+                                get: { camera.shutterSpeed },
+                                set: { camera.updateShutterSpeed($0) }
+                            ), in: 100...2000, step: 50)
+                            .accentColor(themeColor)
+                            .padding(.horizontal, 30)
+                        }
+                        
+                        VStack(spacing: 2) {
+                            Text(String(format: "Manuel Odak: %.2f (1.00 = Sonsuz)", camera.manualFocus))
+                                .font(.caption2)
+                                .foregroundColor(themeColor)
+                            Slider(value: Binding(
+                                get: { camera.manualFocus },
+                                set: { camera.updateManualFocus($0) }
+                            ), in: 0.50...1.00, step: 0.01)
+                            .accentColor(themeColor)
+                            .padding(.horizontal, 30)
+                        }
                     }
                     .padding(.vertical, 8)
-                    .background(Color.black.opacity(0.5))
+                    .background(Color.black.opacity(0.6))
                     .cornerRadius(12)
-                    .padding(.horizontal)
+                    .padding(.horizontal, 12)
                 }
                 
                 Spacer()
@@ -146,8 +222,8 @@ struct ContentView: View {
                         }
                         .font(.caption.bold())
                         .frame(width: 46, height: 46)
-                        .background(abs(camera.currentZoom - level) < 0.3 ? Color.yellow : Color.black.opacity(0.6))
-                        .foregroundColor(abs(camera.currentZoom - level) < 0.3 ? .black : .white)
+                        .background(abs(camera.currentZoom - level) < 0.3 ? themeColor : Color.black.opacity(0.6))
+                        .foregroundColor(abs(camera.currentZoom - level) < 0.3 ? .black : themeColor)
                         .clipShape(Circle())
                     }
                 }
@@ -157,7 +233,7 @@ struct ContentView: View {
                     get: { camera.currentZoom },
                     set: { camera.setZoom($0) }
                 ), in: (camera.isMoonMode ? 3.0 : 0.5)...150.0)
-                .accentColor(.yellow)
+                .accentColor(themeColor)
                 .padding(.horizontal, 30)
                 
                 // Alt Satır: Son Fotoğraf Önizleme + Deklanşör
@@ -172,7 +248,7 @@ struct ContentView: View {
                                     .scaledToFill()
                                     .frame(width: 54, height: 54)
                                     .clipShape(Circle())
-                                    .overlay(Circle().stroke(Color.yellow, lineWidth: 2))
+                                    .overlay(Circle().stroke(themeColor, lineWidth: 2))
                             }
                             .padding(.leading, 30)
                         }
@@ -186,10 +262,10 @@ struct ContentView: View {
                     }) {
                         ZStack {
                             Circle()
-                                .fill(camera.isProcessing ? Color.gray : Color.white)
+                                .fill(camera.isProcessing ? Color.gray : (camera.isRedNightMode ? Color.red : Color.white))
                                 .frame(width: 70, height: 70)
                             Circle()
-                                .stroke(camera.isMultiFrameActive ? Color.yellow : Color.white, lineWidth: 3)
+                                .stroke(camera.isMultiFrameActive ? themeColor : Color.white, lineWidth: 3)
                                 .frame(width: 82, height: 82)
                             if camera.isProcessing {
                                 ProgressView()
@@ -208,10 +284,10 @@ struct ContentView: View {
                 VStack(spacing: 10) {
                     ProgressView()
                         .scaleEffect(1.5)
-                        .tint(.yellow)
+                        .tint(themeColor)
                     Text(camera.statusMessage)
                         .font(.headline)
-                        .foregroundColor(.white)
+                        .foregroundColor(themeColor)
                 }
                 .padding(24)
                 .background(Color.black.opacity(0.85))
@@ -220,7 +296,7 @@ struct ContentView: View {
                 Text(camera.savedMessage)
                     .font(.headline)
                     .padding()
-                    .background(Color.green.opacity(0.9))
+                    .background(camera.isRedNightMode ? Color.red.opacity(0.9) : Color.green.opacity(0.9))
                     .foregroundColor(.white)
                     .cornerRadius(12)
                     .transition(.opacity)
@@ -240,7 +316,7 @@ struct ContentView: View {
                                 showLastPhotoSheet = false
                             }
                             .font(.headline)
-                            .foregroundColor(.yellow)
+                            .foregroundColor(themeColor)
                             .padding()
                         }
                         Spacer()
@@ -260,6 +336,10 @@ class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate {
     @Published var extraPreviewScale: CGFloat = 1.0
     @Published var isMoonMode: Bool = false
     @Published var isMonochrome: Bool = false
+    @Published var isRedNightMode: Bool = false
+    @Published var stackFrameCount: Int = 8
+    @Published var frozenImage: UIImage? = nil
+    @Published var manualFocus: Float = 1.0
     @Published var timerSeconds: Int = 0
     @Published var countdownRemaining: Int = 0
     @Published var shutterSpeed: Double = 500.0
@@ -274,6 +354,7 @@ class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate {
     private var capturedImages: [UIImage] = []
     private var targetBurstCount = 1
     private var currentCaptureCount = 0
+    private var isCapturingFreezeFrame = false
     
     var isMultiFrameActive: Bool {
         return currentZoom >= 30.0 || isMoonMode
@@ -283,6 +364,20 @@ class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate {
         if timerSeconds == 0 { timerSeconds = 3 }
         else if timerSeconds == 3 { timerSeconds = 5 }
         else { timerSeconds = 0 }
+    }
+    
+    func toggleStackCount() {
+        stackFrameCount = (stackFrameCount == 8) ? 16 : 8
+    }
+    
+    func toggleFreeze() {
+        if frozenImage != nil {
+            frozenImage = nil
+        } else {
+            isCapturingFreezeFrame = true
+            let settings = AVCapturePhotoSettings()
+            output.capturePhoto(with: settings, delegate: self)
+        }
     }
     
     func checkPermissions() {
@@ -367,6 +462,7 @@ class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate {
     
     func toggleMoonMode() {
         isMoonMode.toggle()
+        frozenImage = nil
         setupCamera(useTelephotoOnly: isMoonMode)
     }
     
@@ -380,7 +476,7 @@ class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate {
                 device.setExposureModeCustom(duration: fastShutter, iso: minISO, completionHandler: nil)
             }
             if device.isFocusModeSupported(.locked) {
-                device.setFocusModeLocked(lensPosition: 1.0, completionHandler: nil)
+                device.setFocusModeLocked(lensPosition: manualFocus, completionHandler: nil)
             }
             device.unlockForConfiguration()
         } catch { print(error) }
@@ -392,7 +488,14 @@ class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate {
         applyMoonExposureAndFocus()
     }
     
+    func updateManualFocus(_ focus: Float) {
+        manualFocus = focus
+        guard isMoonMode else { return }
+        applyMoonExposureAndFocus()
+    }
+    
     func startCaptureFlow() {
+        frozenImage = nil
         if timerSeconds > 0 {
             countdownRemaining = timerSeconds
             runCountdown()
@@ -416,7 +519,7 @@ class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate {
     func triggerCapture() {
         capturedImages.removeAll()
         currentCaptureCount = 0
-        targetBurstCount = isMultiFrameActive ? 8 : 1
+        targetBurstCount = isMultiFrameActive ? stackFrameCount : 1
         
         if targetBurstCount > 1 {
             isProcessing = true
@@ -432,7 +535,18 @@ class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate {
     }
     func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
         if let data = photo.fileDataRepresentation(), let image = UIImage(data: data) {
-            capturedImages.append(fixOrientation(img: image))
+            let fixed = fixOrientation(img: image)
+            
+            // Eğer "Dondur" butonuna basıldıysa sadece ekranda dondur ve çık
+            if isCapturingFreezeFrame {
+                isCapturingFreezeFrame = false
+                DispatchQueue.main.async {
+                    self.frozenImage = fixed
+                }
+                return
+            }
+            
+            capturedImages.append(fixed)
         }
         
         currentCaptureCount += 1
@@ -449,9 +563,9 @@ class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate {
                 let singleImg = applyFiltersIfNeeded(to: capturedImages.first)
                 finishProcessing(finalImage: singleImg)
             } else {
-                savedMessage = "8 Kare Birleştirildi ve Kaydedildi!"
+                savedMessage = "\(targetBurstCount) Kare Birleştirildi ve Kaydedildi!"
                 DispatchQueue.main.async {
-                    self.statusMessage = "Kareler hizalanıp netleştiriliyor..."
+                    self.statusMessage = "\(targetBurstCount) kare hizalanıp netleştiriliyor..."
                 }
                 DispatchQueue.global(qos: .userInitiated).async {
                     self.processAndStackImages()
