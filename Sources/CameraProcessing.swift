@@ -45,8 +45,8 @@ extension CameraModel {
             savedMessage = "Fotoğraf Kaydedildi!"
             finishProcessing(finalImage: applyMono(to: capturedImages.first))
         } else {
-            savedMessage = "\(targetBurstCount) Kare Birleştirildi!"
-            DispatchQueue.main.async { self.statusMessage = "Kareler netleştiriliyor..." }
+            savedMessage = "\(targetBurstCount) Kare + Süper Çözünürlük!"
+            DispatchQueue.main.async { self.statusMessage = "Hizalanıyor ve 2x Süper Çözünürlük uygulanıyor..." }
             DispatchQueue.global(qos: .userInitiated).async { self.processAndStackImages() }
         }
     }
@@ -78,12 +78,28 @@ extension CameraModel {
             let cw = full.width / extraPreviewScale, ch = full.height / extraPreviewScale
             let cx = (full.width - cw) / 2.0, cy = (full.height - ch) / 2.0
             proc = proc.cropped(to: CGRect(x: cx, y: cy, width: cw, height: ch)).transformed(by: CGAffineTransform(translationX: -cx, y: -cy))
+            
+            // Lanczos 2x Süper Çözünürlük Ölçekleme
+            let lanczos = CIFilter.lanczosScaleTransform()
+            lanczos.inputImage = proc
+            lanczos.scale = 2.0
+            lanczos.aspectRatio = 1.0
+            if let upscaled = lanczos.outputImage { proc = upscaled }
         }
+        
+        // Krater derinliği için Mikro-Kontrast (Clarity / ColorControls)
+        let contrast = CIFilter.colorControls()
+        contrast.inputImage = proc
+        contrast.contrast = 1.12
+        contrast.brightness = 0.0
+        contrast.saturation = isMonochrome ? 0.0 : 1.05
+        if let cOut = contrast.outputImage { proc = cOut }
+        
         if isMonochrome { let mono = CIFilter.photoEffectNoir(); mono.inputImage = proc; if let m = mono.outputImage { proc = m } }
-        let sharp = CIFilter.unsharpMask(); sharp.inputImage = proc; sharp.radius = 2.5; sharp.intensity = 0.90
+        let sharp = CIFilter.unsharpMask(); sharp.inputImage = proc; sharp.radius = 2.5; sharp.intensity = 0.95
         let fCI = sharp.outputImage ?? proc
-        let fExt = extraPreviewScale > 1.01 ? CGRect(x: 0, y: 0, width: full.width / extraPreviewScale, height: full.height / extraPreviewScale) : full
-        if let fCG = CIContext().createCGImage(fCI, from: fExt) { finishProcessing(finalImage: UIImage(cgImage: fCG)) }
+        
+        if let fCG = CIContext().createCGImage(fCI, from: fCI.extent) { finishProcessing(finalImage: UIImage(cgImage: fCG)) }
         else { finishProcessing(finalImage: base) }
     }
     
