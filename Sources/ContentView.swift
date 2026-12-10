@@ -53,7 +53,6 @@ struct ContentView: View {
                         Text(camera.isMultiFrameActive ? "\(camera.stackFrameCount)x" : "Tek").font(.caption2.bold()).foregroundColor(themeColor)
                     }.padding(8).background(Color.black.opacity(0.6)).cornerRadius(12)
                 }.padding(.horizontal, 12).padding(.top, 8)
-                
                 HStack(spacing: 8) {
                     Button(action: { camera.cycleTimer() }) {
                         Label(camera.timerSeconds == 0 ? "0s" : "\(camera.timerSeconds)s", systemImage: "timer")
