@@ -3,8 +3,11 @@ import AVFoundation
 
 struct ContentView: View {
     @StateObject private var camera = CameraModel()
+    @StateObject private var motion = MotionManager()
     @State private var lastZoomScale: CGFloat = 1.0
     @State private var showLastPhotoSheet: Bool = false
+    @State private var sheetZoom: CGFloat = 1.0
+    @State private var lastSheetZoom: CGFloat = 1.0
     private var themeColor: Color { camera.isRedNightMode ? .red : .yellow }
     
     var body: some View {
@@ -19,17 +22,36 @@ struct ContentView: View {
                         camera.setZoom(camera.currentZoom * Double(delta))
                     }.onEnded { _ in lastZoomScale = 1.0 })
             }
-            if camera.currentZoom >= 30.0 {
+            
+            // Dijital Su Terazisi (Jiroskop) ve Nişangah
+            if camera.currentZoom >= 15.0 {
                 ZStack {
-                    Circle().stroke(themeColor.opacity(0.45), lineWidth: 1).frame(width: 180, height: 180)
-                    Rectangle().fill(themeColor.opacity(0.55)).frame(width: 20, height: 1)
-                    Rectangle().fill(themeColor.opacity(0.55)).frame(width: 1, height: 20)
+                    // Eğim Çizgisi (Tam düz olduğunda yeşil olur)
+                    Rectangle()
+                        .fill(motion.isLevel ? (camera.isRedNightMode ? Color.red : Color.green) : themeColor.opacity(0.4))
+                        .frame(width: 240, height: motion.isLevel ? 2 : 1)
+                        .rotationEffect(.degrees(-motion.rollAngle))
+                    
+                    if camera.currentZoom >= 30.0 {
+                        Circle().stroke(themeColor.opacity(0.45), lineWidth: 1).frame(width: 180, height: 180)
+                        Rectangle().fill(themeColor.opacity(0.55)).frame(width: 1, height: 20)
+                    }
                 }.allowsHitTesting(false)
             }
+            
             if camera.countdownRemaining > 0 {
                 Text("\(camera.countdownRemaining)").font(.system(size: 90, weight: .bold)).foregroundColor(themeColor)
             }
-            VStack(spacing: 8) {
+            
+            VStack(spacing: 6) {
+                // Ay Evresi Bilgi Şeridi
+                Text(MoonPhaseHelper.currentPhaseInfo())
+                    .font(.caption2.bold())
+                    .padding(.horizontal, 12).padding(.vertical, 4)
+                    .background(Color.black.opacity(0.65))
+                    .foregroundColor(themeColor)
+                    .cornerRadius(12)
+                
                 HStack(spacing: 6) {
                     Button(action: { camera.toggleMoonMode() }) {
                         Label(camera.isMoonMode ? "Ay: AÇIK" : "Ay", systemImage: camera.isMoonMode ? "moon.fill" : "moon")
@@ -52,7 +74,7 @@ struct ContentView: View {
                         Text(String(format: "%.1fx", camera.currentZoom)).font(.headline.bold()).foregroundColor(themeColor)
                         Text(camera.isMultiFrameActive ? "\(camera.stackFrameCount)x" : "Tek").font(.caption2.bold()).foregroundColor(themeColor)
                     }.padding(8).background(Color.black.opacity(0.6)).cornerRadius(12)
-                }.padding(.horizontal, 12).padding(.top, 8)
+                }.padding(.horizontal, 12)
                 HStack(spacing: 8) {
                     Button(action: { camera.cycleTimer() }) {
                         Label(camera.timerSeconds == 0 ? "0s" : "\(camera.timerSeconds)s", systemImage: "timer")
@@ -96,7 +118,7 @@ struct ContentView: View {
                 ZStack {
                     HStack {
                         if let lastImg = camera.lastCapturedImage {
-                            Button(action: { showLastPhotoSheet = true }) {
+                            Button(action: { sheetZoom = 1.0; lastSheetZoom = 1.0; showLastPhotoSheet = true }) {
                                 Image(uiImage: lastImg).resizable().scaledToFill().frame(width: 54, height: 54).clipShape(Circle()).overlay(Circle().stroke(themeColor, lineWidth: 2))
                             }.padding(.leading, 30)
                         }
@@ -120,7 +142,25 @@ struct ContentView: View {
         .onAppear { camera.checkPermissions() }
         .sheet(isPresented: $showLastPhotoSheet) {
             if let img = camera.lastCapturedImage {
-                ZStack { Color.black.ignoresSafeArea(); VStack { HStack { Spacer(); Button("Kapat") { showLastPhotoSheet = false }.foregroundColor(themeColor).padding() }; Spacer(); Image(uiImage: img).resizable().scaledToFit(); Spacer() } }
+                ZStack {
+                    Color.black.ignoresSafeArea()
+                    Image(uiImage: img)
+                        .resizable()
+                        .scaledToFit()
+                        .scaleEffect(sheetZoom)
+                        .gesture(MagnificationGesture().onChanged { val in
+                            let delta = val / lastSheetZoom; lastSheetZoom = val
+                            sheetZoom = max(1.0, min(sheetZoom * delta, 6.0))
+                        }.onEnded { _ in lastSheetZoom = 1.0 })
+                    VStack {
+                        HStack {
+                            Text("İki parmakla yakınlaştır").font(.caption).foregroundColor(themeColor.opacity(0.7)).padding()
+                            Spacer()
+                            Button("Kapat") { showLastPhotoSheet = false }.font(.headline).foregroundColor(themeColor).padding()
+                        }
+                        Spacer()
+                    }
+                }
             }
         }
     }
